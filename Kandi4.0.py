@@ -39,6 +39,7 @@ from collections import deque
 import numpy as np
 from CoolProp.CoolProp import PropsSI
 from fluids.friction import friction_factor
+import builtins
 
 # ----------------------------------------------------------------------------
 # PARAMETRIT
@@ -53,6 +54,8 @@ XI_PAIKALLIS = 1.5            # paikallishäviökerroin (tasoristeys, luku 2.1)
 TOL = 1e-3                    # m, max |F_k| < TOL kaikissa sykleissä
 MAX_ITER = 50
 MAX_PUOLITUKSET = 10          # lambda > 10 -> iteraatio ei onnistu
+TULOSTA = True                # False: välitulostukset pois, jotta laskenta-aikaa mitattaessa
+                              # mitataan vain laskentaa (ei tulostamiseen kuluvaa aikaa)
 
 # Sarakeindeksit Q_features / edge_features -matriisissa
 C_L, C_D, C_A, C_EPS, C_U, C_V, C_Q, C_DE, C_H = range(9)
@@ -61,6 +64,12 @@ C_L, C_D, C_A, C_EPS, C_U, C_V, C_Q, C_DE, C_H = range(9)
 # ============================================================================
 # 0) APUFUNKTIOT
 # ============================================================================
+def print(*args, **kwargs):
+    """Välitulostus: tulostaa vain, kun TULOSTA = True. Lopputulokset tulostetaan aina builtins.printillä."""
+    if TULOSTA:
+        builtins.print(*args, **kwargs)
+
+
 def otsikko(teksti: str):
     print("\n" + "=" * 70)
     print(teksti)
@@ -224,19 +233,20 @@ def Etsi_syklin_linkit(edges: np.ndarray, verkko: dict) -> dict:
         jarjestys = [s] + reitti_b + reitti_a[::-1]
         syklit.append(np.array(jarjestys, dtype=int))
 
-        print(f"  Sykli {j}: SML {s} = ({a}->{b}), yhteinen solmu {yhteinen}, "
-              f"{len(jarjestys)} linkkiä")
-        # Tulostetaan linkin indeksi, sen solmut (u->v) ja etumerkki C:ssä
-        print("    linkki: (u->v) etumerkki")
-        for e in jarjestys:
-            print(f"      {e:4d}: ({edges[e, 0]}->{edges[e, 1]}) {'+' if C[e, j] > 0 else '-'}")
-        # Kulkureitti solmuina syklin nimellissuunnassa
-        reitti_solmut = [a, b]
-        for e in jarjestys[1:]:
-            u_e, v_e = edges[e]
-            reitti_solmut.append(u_e if reitti_solmut[-1] == v_e else v_e)
-        print("    kulkureitti: " + " -> ".join(str(x) for x in reitti_solmut))
-        assert reitti_solmut[0] == reitti_solmut[-1], "Sykli ei sulkeudu!"
+        if TULOSTA:                          # reitin tulostus ja sulkeutumistarkistus
+            print(f"  Sykli {j}: SML {s} = ({a}->{b}), yhteinen solmu {yhteinen}, "
+                  f"{len(jarjestys)} linkkiä")
+            # Tulostetaan linkin indeksi, sen solmut (u->v) ja etumerkki C:ssä
+            print("    linkki: (u->v) etumerkki")
+            for e in jarjestys:
+                print(f"      {e:4d}: ({edges[e, 0]}->{edges[e, 1]}) {'+' if C[e, j] > 0 else '-'}")
+            # Kulkureitti solmuina syklin nimellissuunnassa
+            reitti_solmut = [a, b]
+            for e in jarjestys[1:]:
+                u_e, v_e = edges[e]
+                reitti_solmut.append(u_e if reitti_solmut[-1] == v_e else v_e)
+            print("    kulkureitti: " + " -> ".join(str(x) for x in reitti_solmut))
+            assert reitti_solmut[0] == reitti_solmut[-1], "Sykli ei sulkeudu!"
 
     # sum_c (kaava 2.3.x): C:n rivien itseisarvojen summa = kuinka moneen sykliin linkki kuuluu.
     # 0 = linkki ei kuulu sykliin, 1 = yhteen sykliin, >= 2 = useaan sykliin (jaettu linkki).
@@ -458,7 +468,7 @@ def main():
     otsikko("2) CYCLE_FINDER – tasot ja SML:t")
     verkko = Cycle_Finder(edges, n_solmut)
     print(f"Tasoja: {len(verkko['tasot'])}")
-    for t, solmut in enumerate(verkko["tasot"]):
+    for t, solmut in enumerate(verkko["tasot"] if TULOSTA else []):
         print(f"  taso {t:2d}: {len(solmut):3d} solmua  {solmut.tolist()}")
     print(f"Puumallin linkit: {len(verkko['puun_linkit'])} (pitäisi olla m-1 = {n_solmut - 1})")
     print(f"SML:t (indeksit): {verkko['sml'].tolist()}  -> syklejä {len(verkko['sml'])}")
@@ -472,7 +482,7 @@ def main():
     sum_c = cycle_db["sum_c"]
     print(f"sum_c: {np.sum(sum_c == 0)} linkkiä syklien ulkopuolella, {np.sum(sum_c == 1)} linkkiä yhdessä syklissä, "
           f"{np.sum(sum_c >= 2)} linkkiä useassa syklissä")
-    for i in np.where(sum_c >= 2)[0]:
+    for i in (np.where(sum_c >= 2)[0] if TULOSTA else []):
         syklit_i = np.where(C[i] != 0)[0]
         print(f"    jaettu linkki {i} ({edges[i, 0]}->{edges[i, 1]}): sum_c = {sum_c[i]}, syklit {syklit_i.tolist()}")
 
@@ -487,15 +497,17 @@ def main():
     F = Syklien_residuaali(C, h)
     print(f"Virtausnopeudet: {np.abs(apu['v']).min():.3f}–{np.abs(apu['v']).max():.3f} m/s, "
           f"Re: {apu['Re'].min():.0f}–{apu['Re'].max():.0f}")
-    for j, s in enumerate(verkko["sml"]):
+    for j, s in enumerate(verkko["sml"] if TULOSTA else []):
         print(f"  Sykli {j}: SML {s} Q0 = {Q[s]:.6f} m3/s, F0 = {F[j]:.4f} m")
-    Tulosta_alkuarvaus(edges, edge_features, Q, h, verkko["sml"])
+    if TULOSTA:
+        Tulosta_alkuarvaus(edges, edge_features, Q, h, verkko["sml"])
 
     # ------------------------------------------------------------- iteraatio
     otsikko("5) NEWTON-ITERAATIO (vaimennettu)")
     print(f"{'n':>3} {'max|F| [m]':>12} {'max|dQ_sykli|':>14} {'x':>3}   Q_SML [m3/s]")
-    print(f"{0:3d} {np.max(np.abs(F)):12.4e} {'-':>14} {'-':>3}   "
-          + ", ".join(f"{Q[s]:.6f}" for s in verkko["sml"]))
+    if TULOSTA:
+        print(f"{0:3d} {np.max(np.abs(F)):12.4e} {'-':>14} {'-':>3}   "
+              + ", ".join(f"{Q[s]:.6f}" for s in verkko["sml"]))
 
     n = 0
     while np.max(np.abs(F)) >= TOL:
@@ -504,10 +516,11 @@ def main():
             raise RuntimeError(f"Ei suppenemista {MAX_ITER} iteraatiossa.")
         dQ_sykli, dQ_linkki = Newton_Iteration(C, h, dh)
         Q, h, dh, F, x = Vaimennin(Q, dQ_linkki, F, C, edge_features, nu)
-        print(f"{n:3d} {np.max(np.abs(F)):12.4e} {np.max(np.abs(dQ_sykli)):14.4e} {x:3d}   "
-              + ", ".join(f"{Q[s]:.6f}" for s in verkko["sml"]))
+        if TULOSTA:
+            print(f"{n:3d} {np.max(np.abs(F)):12.4e} {np.max(np.abs(dQ_sykli)):14.4e} {x:3d}   "
+                  + ", ".join(f"{Q[s]:.6f}" for s in verkko["sml"]))
 
-    print(f"\nSuppeni {n} iteraatiolla: max|F| = {np.max(np.abs(F)):.3e} m < {TOL} m")
+    builtins.print(f"\nSuppeni {n} iteraatiolla: max|F| = {np.max(np.abs(F)):.3e} m < {TOL} m")
     tase = massatase(edges, Q, q)
     print(f"Massatase iteraation jälkeen: suurin virhe {np.max(np.abs(tase)):.2e} m3/s "
           f"(syklikorjaus ei muuta solmujen tasetta)")
@@ -534,7 +547,7 @@ def main():
     print(f"\nLinkki {nayte}: [L, D, A, eps, u, v, Q, dE, h_loss] =")
     print("  ", np.array2string(Q_features[nayte], precision=5, suppress_small=False))
 
-    print(f"\nLaskenta-aika (Cycle_Finder -> painekorkeudet): {laskenta_aika * 1000:.1f} ms")
+    builtins.print(f"\nLaskenta-aika (Cycle_Finder -> painekorkeudet): {laskenta_aika * 1000:.1f} ms")
     return Q_features, H, cycle_db
 
 
